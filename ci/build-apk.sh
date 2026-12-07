@@ -17,7 +17,7 @@ java -cp "$WORK/tests" com.nexdrum.musicalworld.SpectralGateChecks
 echo "::endgroup::"
 echo "::group::Compile Android sources"
 mapfile -t SOURCES < <(find app/src/main/java -name '*.java' -type f | sort)
-javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -d "$WORK/classes" "${SOURCES[@]}"
+javac -encoding UTF-8 --release 8 -classpath "$ANDROID_JAR" -d "$WORK/classes" "${SOURCES[@]}"
 jar cf "$WORK/classes.jar" -C "$WORK/classes" .
 "$TOOLS/d8" --release --min-api 26 --lib "$ANDROID_JAR" --output "$WORK/dex" "$WORK/classes.jar"
 echo "::endgroup::"
