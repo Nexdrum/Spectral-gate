@@ -1,0 +1,18 @@
+package com.nexdrum.musicalworld;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class SpectralGateTest {
+    private static final int N=2048, LEN=N*8;
+    private float[] tone(int bin){float[] a=new float[LEN];for(int i=0;i<LEN;i++)a[i]=(float)(.25*Math.sin(2*Math.PI*bin*i/N));return a;}
+    private float[] run(float[] song,float[] mic,double depth,boolean bypass){
+        float[] out=new float[LEN];new SpectralGate(N).process(song,song,mic,out,LEN,-24,depth,1,bypass);return out;
+    }
+    private double rms(float[] a){double s=0;for(int i=N*4;i<LEN;i++)s+=a[i]*a[i];return Math.sqrt(s/(LEN-N*4));}
+    @Test public void silentMic(){assertEquals(0,rms(run(tone(20),new float[LEN],1,false)),0);}
+    @Test public void silentSong(){assertEquals(0,rms(run(new float[LEN],tone(20),1,false)),0);}
+    @Test public void rejectsUnrelatedBin(){assertTrue(rms(run(tone(20),tone(80),1,false))<1e-5);}
+    @Test public void passesMatchingBin(){assertEquals(rms(tone(20)),rms(run(tone(20),tone(20),1,false)),.002);}
+    @Test public void dryReconstruction(){float[] mic=tone(20),out=run(new float[LEN],mic,0,false);for(int i=N*4;i<LEN;i++)assertEquals(mic[i-N],out[i],1e-5);}
+    @Test public void transparency(){assertEquals(rms(tone(20)),rms(run(new float[LEN],tone(20),1,true)),.002);}
+}
