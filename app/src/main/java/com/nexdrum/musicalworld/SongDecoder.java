@@ -18,6 +18,8 @@ final class SongDecoder implements AutoCloseable {
     private double phase;
     private float l,r,aL,aR,bL,bR;
     private final int outputRate;
+    private long durationMs=-1;
+    long durationMs(){return durationMs;}
 
     SongDecoder(Context context,Uri uri,int outputRate) throws IOException {
         this.outputRate=outputRate;
@@ -32,6 +34,7 @@ final class SongDecoder implements AutoCloseable {
                 }
             }
             if(format==null)throw new IOException("No audio track found");
+            if(format.containsKey(MediaFormat.KEY_DURATION))durationMs=format.getLong(MediaFormat.KEY_DURATION)/1000;
             rate=format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
             channels=format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
             codec=MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));

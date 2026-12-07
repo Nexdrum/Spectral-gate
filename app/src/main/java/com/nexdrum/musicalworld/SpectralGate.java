@@ -11,7 +11,56 @@ public final class SpectralGate {
     private final double[] window, norm, left, right, mic, ola, re, im, mask, cos, sin;
     private final int[] rev;
     private int pos, count;
-    private double gain, bypass;
+    private double gain, bypass, windowSum;
+    private int[] bandStart,bandEnd;
+    private int spectrumInterval,spectrumCountdown;
+    private volatile SpectrumFrame latestSpectrum;
+    public static final class SpectrumFrame {
+        public final float[] song, environment, gated;
+        SpectrumFrame(int bands){song=new float[bands];environment=new float[bands];gated=new float[bands];}
+    }
+    /** Optional log-frequency peak monitor. Enable on the audio thread before processing. */
+    public void enableSpectrum(int sampleRate){
+        if(sampleRate<=60)throw new IllegalArgumentException("Invalid sample rate");
+        final int bands=96;
+        bandStart=new int[bands];bandEnd=new int[bands];
+        double ratio=(sampleRate/2.0)/30.0;
+        for(int i=0;i<bands;i++){
+            double lo=30*Math.pow(ratio,i/(double)bands);
+            double hi=30*Math.pow(ratio,(i+1)/(double)bands);
+            int a=Math.max(1,Math.min(n/2,(int)Math.ceil(lo*n/sampleRate)));
+            int b=Math.max(1,Math.min(n/2,(int)Math.floor(hi*n/sampleRate)));
+            if(b<a){a=b=Math.max(1,Math.min(n/2,(int)Math.round(Math.sqrt(lo*hi)*n/sampleRate)));}
+            bandStart[i]=a;bandEnd[i]=b;
+        }
+        spectrumInterval=Math.max(1,(int)Math.ceil(sampleRate/(25.0*hop)));
+        spectrumCountdown=0;
+    }
+    public SpectrumFrame latestSpectrum(){return latestSpectrum;}
+    private static double binGain(double environmental,double ceiling,double depth,double inputGain){
+        double limited=environmental>0?Math.min(inputGain,ceiling/environmental):0;
+        return 1-depth+depth*limited;
+    }
+    private void publishSpectrum(double depth,double inputGain){
+        if(bandStart==null)return;
+        if(spectrumCountdown>0){spectrumCountdown--;return;}
+        spectrumCountdown=spectrumInterval-1;
+        SpectrumFrame snap=new SpectrumFrame(bandStart.length);
+        for(int i=0;i<bandStart.length;i++){
+            double songPeak=0,envPeak=0,outPeak=0;
+            for(int k=bandStart[i];k<=bandEnd[i];k++){
+                double normalization=(k==n/2?1:2)/windowSum;
+                double environmental=Math.hypot(re[k],im[k]);
+                songPeak=Math.max(songPeak,mask[k]*normalization);
+                envPeak=Math.max(envPeak,environmental*normalization);
+                outPeak=Math.max(outPeak,environmental*binGain(environmental,mask[k],depth,inputGain)*normalization);
+            }
+            snap.song[i]=(float)songPeak;
+            snap.environment[i]=(float)envPeak;
+            snap.gated[i]=(float)outPeak;
+        }
+        latestSpectrum=snap; // Published once, then read-only by UI.
+    }
     public SpectralGate(int size) {
         if (size < 2048 || size > 16384 || Integer.bitCount(size) != 1)
             throw new IllegalArgumentException("Unsupported FFT size");
@@ -23,6 +72,7 @@ public final class SpectralGate {
         int bits=Integer.numberOfTrailingZeros(n);
         for(int i=0;i<n;i++){
             window[i]=0.5-0.5*Math.cos(2*Math.PI*i/n);
+            windowSum+=window[i];
             rev[i]=Integer.reverse(i) >>> (32-bits);
         }
         for(int i=0;i<n;i++){
@@ -62,14 +112,13 @@ public final class SpectralGate {
         Arrays.fill(mask,0);
         accumulate(left);accumulate(right);
         transform(mic);
+        publishSpectrum(depth,inputGain);
         for(int k=0;k<=n/2;k++){
             double environmental=Math.hypot(re[k],im[k]);
             // Adjustable capture sensitivity is applied only inside the ceiling.
             // At full depth: magnitude = min(inputGain * environmental, song).
             // No time-domain preamp clipping; phase is unchanged.
-            double ceilingGain=environmental>0?Math.min(inputGain,mask[k]/environmental):0;
-            // Partial depth blends with the original, unboosted microphone.
-            double g=1-depth+depth*ceilingGain;
+            double g=binGain(environmental,mask[k],depth,inputGain);
             re[k]*=g;im[k]*=g;
             if(k>0&&k<n/2){re[n-k]*=g;im[n-k]*=g;}
         }

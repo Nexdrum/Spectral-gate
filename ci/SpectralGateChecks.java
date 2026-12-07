@@ -55,5 +55,17 @@ public final class SpectralGateChecks {
         check("transparency ignores sensitivity",Math.abs(amplitude(sensitive(zero,faint,1,true,36),20)-.01)<1e-5);
         check("zero gate depth ignores sensitivity",Math.abs(amplitude(sensitive(zero,faint,0,false,36),20)-.01)<1e-5);
         check("partial depth blends unboosted microphone",Math.abs(amplitude(sensitive(quiet,faint,.5,false,36),20)-.03)<1e-5);
+        SpectralGate monitored=new SpectralGate(N);monitored.enableSpectrum(48000);
+        float[] monitoredOut=new float[LEN];
+        monitored.process(quiet,quiet,loud,monitoredOut,LEN,1,1,false,0);
+        SpectralGate.SpectrumFrame snapshot=monitored.latestSpectrum();
+        check("live monitor publishes all three spectra",snapshot!=null&&snapshot.song.length==96&&snapshot.environment.length==96&&snapshot.gated.length==96);
+        float songPeak=0,envPeak=0,gatedPeak=0;boolean capped=true;
+        for(int i=0;i<96;i++){
+            songPeak=Math.max(songPeak,snapshot.song[i]);envPeak=Math.max(envPeak,snapshot.environment[i]);gatedPeak=Math.max(gatedPeak,snapshot.gated[i]);
+            if(snapshot.gated[i]>snapshot.song[i]+1e-6)capped=false;
+        }
+        check("spectrum reflects real song and microphone peaks",Math.abs(songPeak-.05)<1e-5&&Math.abs(envPeak-.75)<1e-5&&Math.abs(gatedPeak-.05)<1e-5&&capped);
+        check("monitor does not alter synthesized samples",java.util.Arrays.equals(monitoredOut,run(quiet,loud,1,false)));
     }
 }

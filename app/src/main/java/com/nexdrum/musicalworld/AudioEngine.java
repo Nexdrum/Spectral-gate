@@ -18,6 +18,8 @@ final class AudioEngine implements Runnable {
     volatile boolean stopped, transparent;
     volatile double depth=1,volume=.35,sensitivityDb=12;
     private static final int RATE=48000;
+    volatile long positionMs,durationMs=-1;
+    volatile SpectralGate.SpectrumFrame spectrum;
     AudioEngine(Context c,Uri song,AudioDeviceInfo headphone,int size,Listener listener){
         context=c.getApplicationContext();this.song=song;this.headphone=headphone;
         this.size=size;this.listener=listener;thread=new Thread(this,"MusicalWorld-audio");
@@ -119,7 +121,9 @@ final class AudioEngine implements Runnable {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
             if(stopped)return;
             AudioManager am=(AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
+            durationMs=decoder.durationMs();
             SpectralGate gate=new SpectralGate(size);
+            gate.enableSpectrum(RATE);
             int hop=gate.hop;
             int minIn=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
             int minOut=AudioTrack.getMinBufferSize(RATE,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_16BIT);
@@ -159,6 +163,7 @@ final class AudioEngine implements Runnable {
             track.setVolume(1f);
             listener.update("Live • "+describe(track.getRoutedDevice())+(raw?" • raw mic requested":" • voice-recognition mic"),false);
             int tail=0;
+            long songFrames=0;
             while(!stopped){
                 verifyRoute(track);
                 int read=0;
@@ -178,6 +183,10 @@ final class AudioEngine implements Runnable {
                 }
                 verifyRoute(track);
                 write(track,out);
+                if(stopped)break;
+                songFrames+=frames;
+                positionMs=songFrames*1000/RATE;
+                spectrum=gate.latestSpectrum();
                 if(frames==0){tail+=hop;if(tail>=size){ending="Song finished";break;}}
             }
         }catch(Exception e){if(!stopped)ending=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
