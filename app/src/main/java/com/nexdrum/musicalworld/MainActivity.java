@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     private AudioFocusRequest focus;
     private boolean transparent;
     private int fft=8192;
-    private double reference=-24,depth=1,volume=.35;
+    private double depth=1,volume=.35;
     private final BroadcastReceiver unplug=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent intent){stop("Headphone route changed");}
     };
@@ -80,13 +80,14 @@ public final class MainActivity extends Activity {
             public void onItemSelected(AdapterView<?> parent,View view,int position,long id){fft=2048<<position;}
             public void onNothingSelected(AdapterView<?> parent){}
         });
-        slider(controls,"Full-open reference",60,36,p->{reference=p-60;if(engine!=null)engine.reference=reference;return (p-60)+" dBFS";});
-        slider(controls,"Gate depth",100,100,p->{depth=p/100.0;if(engine!=null)engine.depth=depth;return p+"%";});
+        controls.addView(text("Spectral ceiling: actual song peaks. No artificial boost.",14,MUTED));
+        slider(controls,"Gate depth (100% = strict ceiling)",100,100,p->{depth=p/100.0;if(engine!=null)engine.depth=depth;return p+"%";});
+        controls.addView(text("Below 100% blends in dry environment and relaxes the ceiling.",12,MUTED));
         slider(controls,"Output level",100,35,p->{volume=p/100.0;if(engine!=null)engine.volume=volume;return p+"%";});
         LinearLayout info=card(root);
         info.addView(text("Headphone safety",18,Color.WHITE));
         info.addView(text("Start at low volume. Spectral gating can hide alarms, traffic and other warnings. Transparency is not a safety system. Do not use while driving or operating machinery. Remove headphones when you need full awareness.",14,MUTED));
-        root.addView(text("Local audio only • No internet permission • v0.1.1 prototype",12,MUTED));
+        root.addView(text("Local audio only • No internet permission • v0.1.2 prototype",12,MUTED));
         if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         audioManager.registerAudioDeviceCallback(deviceCallback,null);
@@ -174,7 +175,7 @@ public final class MainActivity extends Activity {
             status.setText(message);
             if(finished){engine=null;releaseFocus();play.setText("Start performance");play.setEnabled(song!=null);pick.setEnabled(true);resolution.setEnabled(true);}
         }));
-        token[0]=engine;engine.reference=reference;engine.depth=depth;engine.volume=volume;engine.transparent=transparent;
+        token[0]=engine;engine.depth=depth;engine.volume=volume;engine.transparent=transparent;
         play.setText("Stop performance");pick.setEnabled(false);resolution.setEnabled(false);
         status.setText("Connecting microphone…");engine.start();
     }

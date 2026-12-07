@@ -2,12 +2,12 @@
 
 **Let the world play your music.** A native Android prototype of attenuation-only environmental spectral synthesis.
 
-## First Android milestone (0.1)
+## Android prototype (0.1.2)
 
 - Open a local MP3 using Android's file picker. MediaExtractor/MediaCodec decode it incrementally; no preprocessing or song playback output.
 - Capture live microphone PCM at 48 kHz. Request unprocessed capture, falling back to voice-recognition mode when unavailable.
-- Analyze stereo song channels independently, taking the maximum magnitude per bin. Apply a fixed-reference 0–1 mask to the microphone's complex spectrum, retaining environmental phase.
-- Periodic Hann window, 87.5% overlap, normalized overlap-add. FFT sizes 2048–16384. Default 8192; reference −24 dBFS; output 35%.
+- Analyze stereo song channels independently, taking the maximum magnitude per bin. Cap each environmental FFT bin at the corresponding actual song magnitude, retaining environmental phase. At 100% gate depth, output magnitude = min(environment magnitude, max(song left magnitude, song right magnitude)). No full-open reference or normalization.
+- Periodic Hann window, 87.5% overlap, normalized overlap-add. FFT sizes 2048–16384. Default 8192; gate depth 100%; output 35%. Lower depth deliberately relaxes the ceiling by blending toward dry audio. Transparency bypasses it. The ceiling applies to analysis frames, not a guarantee of post-overlap FFT peaks or acoustic loudness.
 - Transparency crossfades to the delay-matched microphone signal while the song continues to advance. It is not a situational-awareness guarantee.
 - Headphones required; route monitored. No network permission or upload.
 - First version uses mono microphone input duplicated to stereo output and Android platform Java/audio APIs. Background playback, seeking, recording/export, stereo capture, spectrum display, and Oboe/NDK optimization are future milestones. Stopping restarts the song.
@@ -18,7 +18,7 @@ Use JDK 17, Android SDK 35 and Gradle 8.9 (AGP 8.7.3). Run:
 
     gradle :app:testDebugUnitTest :app:assembleDebug
 
-GitHub Actions is configured separately to build a debug APK. Install only on a test device and grant microphone access. Start with headphones and low volume, choose a song and try a fan or ambient sound. Try FFT 4096 if latency or stuttering is troublesome.
+GitHub Actions builds a debug APK using JDK and Android SDK tools via bash ci/build-apk.sh, without Maven dependencies. Install only on a test device and grant microphone access. Start with headphones and low volume, choose a song and try a fan or ambient sound. Try FFT 4096 if latency or stuttering is troublesome.
 
 ## Safety and privacy
 
@@ -26,4 +26,4 @@ Do not use while driving, operating machinery or relying on audible warnings. A 
 
 ## DSP tests
 
-Silence on silent input or silent song (full gate), matching-bin pass, rejection, dry reconstruction and transparency. Android hardware behavior still requires device testing.
+Dependency-free CI tests cover silence, rejection, matching-bin pass, dry reconstruction, transparency, louder/quieter environments, very quiet song peaks, independent bin ceilings, stereo reference, partial depth and environmental phase. Android hardware behavior still requires device testing.

@@ -4,14 +4,14 @@ import java.util.Arrays;
 
 /** Causal STFT. Only microphone complex bins enter the inverse FFT.
  * Periodic Hann, 8x overlap, exact squared-window normalization.
- * One microphone channel; two song channels share a max-magnitude mask.
+ * One microphone channel; the louder song channel defines each bin's ceiling.
  */
 public final class SpectralGate {
     public final int n, hop;
     private final double[] window, norm, left, right, mic, ola, re, im, mask, cos, sin;
     private final int[] rev;
     private int pos, count;
-    private double sum, gain, bypass;
+    private double gain, bypass;
     public SpectralGate(int size) {
         if (size < 2048 || size > 16384 || Integer.bitCount(size) != 1)
             throw new IllegalArgumentException("Unsupported FFT size");
@@ -23,7 +23,7 @@ public final class SpectralGate {
         int bits=Integer.numberOfTrailingZeros(n);
         for(int i=0;i<n;i++){
             window[i]=0.5-0.5*Math.cos(2*Math.PI*i/n);
-            sum+=window[i]; rev[i]=Integer.reverse(i) >>> (32-bits);
+            rev[i]=Integer.reverse(i) >>> (32-bits);
         }
         for(int i=0;i<n;i++){
             double s=0;
@@ -53,16 +53,21 @@ public final class SpectralGate {
     private void accumulate(double[] input){
         transform(input);
         for(int k=0;k<=n/2;k++){
-            double a=Math.hypot(re[k],im[k])*(k==0||k==n/2?1:2)/sum;
+            // Identical FFT/window scaling for song and mic: raw magnitudes are comparable.
+            double a=Math.hypot(re[k],im[k]);
             mask[k]=Math.max(mask[k],a);
         }
     }
-    private void frame(double reference,double depth){
+    private void frame(double depth){
         Arrays.fill(mask,0);
         accumulate(left);accumulate(right);
         transform(mic);
         for(int k=0;k<=n/2;k++){
-            double g=1-depth+depth*Math.min(1,mask[k]/reference);
+            double environmental=Math.hypot(re[k],im[k]);
+            // Never amplify; below the song ceiling the environmental bin passes unchanged.
+            double ceilingGain=environmental>mask[k]?mask[k]/environmental:1.0;
+            // Partial depth deliberately blends toward dry sound, relaxing the ceiling.
+            double g=1-depth+depth*ceilingGain;
             re[k]*=g;im[k]*=g;
             if(k>0&&k<n/2){re[n-k]*=g;im[n-k]*=g;}
         }
@@ -71,8 +76,7 @@ public final class SpectralGate {
     }
     /** Equal-length buffers; transparency crossfades to delay-matched dry mic. */
     public void process(float[] songL,float[] songR,float[] input,float[] output,int length,
-                        double refDb,double depth,double volume,boolean transparent){
-        double reference=Math.pow(10,Math.max(-60,Math.min(0,refDb))/20);
+                        double depth,double volume,boolean transparent){
         depth=Math.max(0,Math.min(1,depth));volume=Math.max(0,Math.min(1,volume));
         for(int i=0;i<length;i++){
             gain+=(volume-gain)*0.005;
@@ -82,7 +86,7 @@ public final class SpectralGate {
             ola[pos]=0;
             left[pos]=songL[i];right[pos]=songR[i];mic[pos]=input[i];
             pos=(pos+1)%n;
-            if(++count==hop){count=0;frame(reference,depth);}
+            if(++count==hop){count=0;frame(depth);}
         }
     }
 }
