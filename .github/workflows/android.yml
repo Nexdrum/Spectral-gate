@@ -22,27 +22,15 @@ jobs:
           test -x "$MANAGER"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          printf 'sdk.dir=%s\n' "$SDK" > local.properties
           if [[ ! -f "$SDK/platforms/android-35/android.jar" || ! -x "$SDK/build-tools/35.0.0/aapt2" ]]; then
             (set +o pipefail; yes | "$MANAGER" --sdk_root="$SDK" --licenses)
             "$MANAGER" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
           fi
           test -f "$SDK/platforms/android-35/android.jar"
-          test -x "$SDK/build-tools/35.0.0/aapt2"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Test and build
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Test and build with Android SDK (no Maven dependencies)
+        run: bash ci/build-apk.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Musical-World-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: DSP-test-results
-          path: app/build/test-results/testDebugUnitTest/
-          if-no-files-found: ignore
