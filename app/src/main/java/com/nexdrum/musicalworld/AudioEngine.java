@@ -11,6 +11,7 @@ final class AudioEngine implements Runnable {
     private final Context context;
     private final Uri song;
     private final AudioDeviceInfo headphone;
+    private boolean routeVerified;
     private final Listener listener;
     private final int size;
     private final Thread thread;
@@ -37,13 +38,74 @@ final class AudioEngine implements Runnable {
             default:return false;
         }
     }
-    static AudioDeviceInfo findHeadphone(AudioManager am){
-        for(AudioDeviceInfo d:am.getDevices(AudioManager.GET_DEVICES_OUTPUTS))if(isHeadphone(d))return d;
-        return null;
+    static boolean isBluetooth(AudioDeviceInfo d){
+        if(d==null)return false;
+        int t=d.getType();
+        return t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t==AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            || t==AudioDeviceInfo.TYPE_BLE_HEADSET || t==AudioDeviceInfo.TYPE_BLE_SPEAKER
+            || t==AudioDeviceInfo.TYPE_HEARING_AID;
+    }
+    static boolean isSelectable(AudioDeviceInfo d){
+        return isHeadphone(d) || (d!=null && d.getType()==AudioDeviceInfo.TYPE_BLE_SPEAKER);
+    }
+    static String describe(AudioDeviceInfo d){
+        if(d==null)return "not routed yet";
+        String type;
+        switch(d.getType()){
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:type="Bluetooth media (A2DP)";break;
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:type="Bluetooth call audio (SCO)";break;
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:type="Bluetooth LE headset";break;
+            case AudioDeviceInfo.TYPE_BLE_SPEAKER:type="Bluetooth LE speaker classification";break;
+            case AudioDeviceInfo.TYPE_HEARING_AID:type="Hearing aid";break;
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:type="Phone speaker";break;
+            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE:type="Phone earpiece";break;
+            default:type="Audio device type "+d.getType();
+        }
+        return d.getProductName()+" · "+type;
+    }
+    static AudioDeviceInfo[] candidates(AudioManager am){
+        java.util.ArrayList<AudioDeviceInfo> list=new java.util.ArrayList<>();
+        for(AudioDeviceInfo d:am.getDevices(AudioManager.GET_DEVICES_OUTPUTS))if(isSelectable(d))list.add(d);
+        list.sort((a,b)->Integer.compare(rank(a),rank(b)));
+        return list.toArray(new AudioDeviceInfo[0]);
+    }
+    private static int rank(AudioDeviceInfo d){
+        if(d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_SCO)return 3;
+        if(d.getType()==AudioDeviceInfo.TYPE_BLE_SPEAKER)return 2;
+        return 0;
+    }
+    private boolean allowedRoute(AudioDeviceInfo d){
+        // Never allow the phone speaker. An LE speaker classification is accepted only
+        // when explicitly selected by the listener as their headphones.
+        if(d==null)return false;
+        if(d.getId()==headphone.getId() && d.getType()==headphone.getType())return true;
+        // Android can change Bluetooth profile on the same physical endpoint.
+        if(!isBluetooth(headphone)||!isBluetooth(d)||!isHeadphone(d))return false;
+        String a=headphone.getAddress(),b=d.getAddress();
+        return a!=null&&!a.isEmpty()&&a.equals(b);
+    }
+    private void verifyRoute(AudioTrack track) throws IOException {
+        if(!allowedRoute(track.getRoutedDevice())){
+            track.setVolume(0f);
+            throw new IOException("Output route changed: "+describe(track.getRoutedDevice())+". Select your headphones in Android media output.");
+        }
+    }
+    private void awaitRoute(AudioTrack track,short[] silence) throws IOException {
+        routeVerified=false;
+        track.setVolume(0f);
+        long deadline=System.nanoTime()+4_000_000_000L;
+        while(!stopped && System.nanoTime()<deadline){
+            if(allowedRoute(track.getRoutedDevice()))return;
+            int n=track.write(silence,0,silence.length,AudioTrack.WRITE_NON_BLOCKING);
+            if(n<0)throw new IOException("Audio output failed: "+n);
+            try{Thread.sleep(10);}catch(InterruptedException ex){stopped=true;return;}
+        }
+        if(!stopped)throw new IOException("Could not route to "+describe(headphone)+". Actual output: "+describe(track.getRoutedDevice())+". Select headphones in Android media output and retry.");
     }
     private void write(AudioTrack track,short[] data) throws IOException{
         int p=0;
         while(p<data.length&&!stopped){
+            if(routeVerified)verifyRoute(track);
             int n=track.write(data,p,data.length-p,AudioTrack.WRITE_NON_BLOCKING);
             if(n<0)throw new IOException("Audio output failed: "+n);
             if(n==0){try{Thread.sleep(2);}catch(InterruptedException e){stopped=true;}}
@@ -72,23 +134,33 @@ final class AudioEngine implements Runnable {
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setBufferSizeInBytes(Math.max(minOut,hop*8))
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
+                .setPerformanceMode(isBluetooth(headphone)?AudioTrack.PERFORMANCE_MODE_NONE:AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
             if(record.getState()!=AudioRecord.STATE_INITIALIZED||track.getState()!=AudioTrack.STATE_INITIALIZED)
                 throw new IOException("Could not initialize audio");
-            if(!track.setPreferredDevice(headphone))throw new IOException("Headphone route unavailable");
+            // A preferred route is a hint, not a guarantee. Verify the actual route below.
+            track.setPreferredDevice(headphone);
+            for(AudioDeviceInfo d:am.getDevices(AudioManager.GET_DEVICES_INPUTS)){
+                if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC){record.setPreferredDevice(d);break;}
+            }
             short[] pcm=new short[hop],out=new short[hop*2];
             float[] mic=new float[hop],l=new float[hop],r=new float[hop],y=new float[hop];
             // Prime with silence only. Refuse to emit microphone audio on a speaker.
+            track.setVolume(0f);
             track.play();
-            for(int i=0;i<12&&!stopped&&!isHeadphone(track.getRoutedDevice());i++)write(track,out);
+            awaitRoute(track,out);
             if(stopped)return;
-            if(!isHeadphone(track.getRoutedDevice()))throw new IOException("Connect headphones; speaker playback is disabled");
             record.startRecording();
             if(record.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Microphone could not start");
-            listener.update(raw?"Live • raw microphone requested":"Live • voice-recognition microphone (device may process audio)",false);
+            // Microphone activation can trigger a Bluetooth route change.
+            awaitRoute(track,out);
+            if(stopped)return;
+            routeVerified=true;
+            verifyRoute(track);
+            track.setVolume(1f);
+            listener.update("Live • "+describe(track.getRoutedDevice())+(raw?" • raw mic requested":" • voice-recognition mic"),false);
             int tail=0;
             while(!stopped){
-                if(!isHeadphone(track.getRoutedDevice()))throw new IOException("Headphones disconnected");
+                verifyRoute(track);
                 int read=0;
                 while(read<hop&&!stopped){
                     int got=record.read(pcm,read,hop-read,AudioRecord.READ_NON_BLOCKING);
@@ -104,7 +176,7 @@ final class AudioEngine implements Runnable {
                     short v=(short)Math.round(y[i]*32767);
                     out[2*i]=v;out[2*i+1]=v;
                 }
-                if(!isHeadphone(track.getRoutedDevice()))throw new IOException("Headphones disconnected");
+                verifyRoute(track);
                 write(track,out);
                 if(frames==0){tail+=hop;if(tail>=size){ending="Song finished";break;}}
             }

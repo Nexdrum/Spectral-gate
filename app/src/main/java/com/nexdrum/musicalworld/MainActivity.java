@@ -2,6 +2,7 @@ package com.nexdrum.musicalworld;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -33,7 +34,7 @@ public final class MainActivity extends Activity {
     };
     private final AudioDeviceCallback deviceCallback=new AudioDeviceCallback(){
         @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] devices){
-            for(AudioDeviceInfo d:devices)if(AudioEngine.isHeadphone(d)){stop("Headphones disconnected");break;}
+            for(AudioDeviceInfo d:devices)if(engine!=null&&AudioEngine.isSelectable(d)){stop("Audio device disconnected");break;}
         }
     };
     @Override public void onCreate(Bundle state){
@@ -66,7 +67,7 @@ public final class MainActivity extends Activity {
             transparency.setText(transparent?"Transparency: on":"Transparency: off");
             if(engine!=null)engine.transparent=transparent;
         });
-        status=text("Connect headphones and choose an MP3.",14,MUTED);player.addView(status);
+        status=text("Connect wired or Bluetooth headphones and choose an MP3.",14,MUTED);player.addView(status);
         LinearLayout controls=card(root);
         controls.addView(text("Spectral controls",20,Color.WHITE));
         controls.addView(text("FFT resolution (changes next performance)",14,MUTED));
@@ -85,7 +86,7 @@ public final class MainActivity extends Activity {
         LinearLayout info=card(root);
         info.addView(text("Headphone safety",18,Color.WHITE));
         info.addView(text("Start at low volume. Spectral gating can hide alarms, traffic and other warnings. Transparency is not a safety system. Do not use while driving or operating machinery. Remove headphones when you need full awareness.",14,MUTED));
-        root.addView(text("Local audio only • No internet permission • v0.1 prototype",12,MUTED));
+        root.addView(text("Local audio only • No internet permission • v0.1.1 prototype",12,MUTED));
         if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         audioManager.registerAudioDeviceCallback(deviceCallback,null);
@@ -141,8 +142,28 @@ public final class MainActivity extends Activity {
     }
     private void start(){
         if(song==null||engine!=null||isFinishing())return;
-        AudioDeviceInfo headphone=AudioEngine.findHeadphone(audioManager);
-        if(headphone==null){status.setText("Connect headphones first. Speaker output is disabled.");return;}
+        AudioDeviceInfo[] devices=AudioEngine.candidates(audioManager);
+        if(devices.length==0){
+            StringBuilder msg=new StringBuilder("No headphones found. Connect Bluetooth headphones with Media audio enabled. Detected outputs:");
+            for(AudioDeviceInfo d:audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS))msg.append("\n").append(AudioEngine.describe(d));
+            status.setText(msg.toString());return;
+        }
+        if(devices.length==1 && !AudioEngine.isBluetooth(devices[0])){startOn(devices[0]);return;}
+        String[] names=new String[devices.length];
+        for(int i=0;i<devices.length;i++)names[i]=AudioEngine.describe(devices[i]);
+        new AlertDialog.Builder(this).setTitle("Select your headphones")
+            .setItems(names,(dialog,which)->{
+                AudioDeviceInfo selected=devices[which];
+                if(AudioEngine.isBluetooth(selected)){
+                    new AlertDialog.Builder(this).setTitle("Confirm headphones")
+                        .setMessage("Android may classify headphones as a Bluetooth speaker. Use this device only if it is your headphones, not an external speaker. Keep volume low.")
+                        .setNegativeButton("Cancel",null)
+                        .setPositiveButton("Use headphones",(d,w)->startOn(selected)).show();
+                }else startOn(selected);
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private void startOn(AudioDeviceInfo headphone){
+        if(engine!=null||song==null||isFinishing())return;
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setOnAudioFocusChangeListener(change->{if(change<0)stop("Audio interrupted");}).build();
