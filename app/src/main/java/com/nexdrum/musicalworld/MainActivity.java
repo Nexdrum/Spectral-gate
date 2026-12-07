@@ -20,6 +20,13 @@ public final class MainActivity extends Activity {
     private static final int PICK=10,MIC=11;
     private static final int BG=0xff101017,PANEL=0xff211e2a,PINK=0xfff276bb,MUTED=0xffb5acbf;
     private Uri song;
+    private final java.util.ArrayList<Uri> playlist=new java.util.ArrayList<>();
+    private final java.util.ArrayList<String> titles=new java.util.ArrayList<>();
+    private int currentIndex=-1,repeatMode=PlaylistOrder.OFF,pendingIndex=-1;
+    private boolean transitioning,visible;
+    private AudioDeviceInfo sessionHeadphone;
+    private Button previous,next,repeat,queue,stopButton;
+    private TextView trackCount;
     private AudioEngine engine;
     private TextView trackName,status,elapsedTime,totalTime;
     private ProgressBar songProgress;
@@ -84,13 +91,30 @@ public final class MainActivity extends Activity {
         times.addView(elapsedTime,new LinearLayout.LayoutParams(0,-2,1));
         times.addView(totalTime,new LinearLayout.LayoutParams(0,-2,1));player.addView(times);
         player.addView(text("Song analysis position · MP3 is never played directly",11,MUTED));
-        pick=button("Choose MP3");player.addView(pick);pick.setOnClickListener(v->{
+        trackCount=text("No songs in playlist",12,MUTED);player.addView(trackCount);
+        pick=button("Add songs");player.addView(pick);pick.setOnClickListener(v->{
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(i,PICK);
         });
-        play=button("Start performance");player.addView(play);play.setEnabled(false);
-        play.setOnClickListener(v->{if(engine!=null)stop("Stopped");else startWithPermission();});
+        queue=button("Playlist");player.addView(queue);queue.setOnClickListener(v->showPlaylist());
+        LinearLayout transport=new LinearLayout(this);transport.setOrientation(LinearLayout.HORIZONTAL);
+        previous=button("‹ Prev");play=button("Play");next=button("Next ›");
+        for(Button b:new Button[]{previous,play,next})transport.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+        player.addView(transport);
+        previous.setOnClickListener(v->navigate(-1));next.setOnClickListener(v->navigate(1));
+        play.setOnClickListener(v->{
+            if(engine==null)startWithPermission();
+            else if(!transitioning){engine.setPaused(!engine.paused);refreshTransport();}
+        });
+        LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);
+        repeat=button("Repeat: off");stopButton=button("Stop");
+        actions.addView(repeat,new LinearLayout.LayoutParams(0,-2,1));
+        actions.addView(stopButton,new LinearLayout.LayoutParams(0,-2,1));player.addView(actions);
+        repeat.setOnClickListener(v->{repeatMode=(repeatMode+1)%3;refreshTransport();});
+        stopButton.setOnClickListener(v->stop("Stopped"));
+        refreshTransport();
         transparency=button("Transparency: off");player.addView(transparency);transparency.setOnClickListener(v->{
             transparent=!transparent;
             transparency.setText(transparent?"Transparency: on":"Transparency: off");
@@ -118,14 +142,65 @@ public final class MainActivity extends Activity {
         LinearLayout info=card(root);
         info.addView(text("Headphone safety",18,Color.WHITE));
         info.addView(text("Start at low volume. Spectral gating can hide alarms, traffic and other warnings. Transparency is not a safety system. Do not use while driving or operating machinery. Remove headphones when you need full awareness.",14,MUTED));
-        root.addView(text("Local audio only • No internet permission • v0.1.5 prototype",12,MUTED));
+        root.addView(text("Local audio only • No internet permission • v0.1.6 prototype",12,MUTED));
         if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         audioManager.registerAudioDeviceCallback(deviceCallback,null);
         if(state!=null){
-            String uri=state.getString("song");
-            if(uri!=null){song=Uri.parse(uri);trackName.setText(displayName(song));play.setEnabled(true);loadDuration(song);}
+            java.util.ArrayList<String> saved=state.getStringArrayList("playlist");
+            if(saved!=null)for(String uri:saved){Uri u=Uri.parse(uri);playlist.add(u);titles.add(displayName(u));}
+            if(playlist.isEmpty()&&state.getString("song")!=null){Uri u=Uri.parse(state.getString("song"));playlist.add(u);titles.add(displayName(u));}
+            repeatMode=state.getInt("repeat",PlaylistOrder.OFF);
+            if(!playlist.isEmpty())selectTrack(Math.max(0,Math.min(playlist.size()-1,state.getInt("index",0))));
+            refreshTransport();
         }
+    }
+    private void refreshTransport(){
+        boolean active=engine!=null,ready=currentIndex>=0;
+        play.setText(active?(engine.paused?"Resume":"Pause"):"Play");
+        play.setEnabled(ready&&!transitioning);
+        stopButton.setEnabled(active);
+        previous.setEnabled(!transitioning&&PlaylistOrder.manual(currentIndex,playlist.size(),-1,repeatMode)>=0);
+        next.setEnabled(!transitioning&&PlaylistOrder.manual(currentIndex,playlist.size(),1,repeatMode)>=0);
+        pick.setEnabled(!active&&!transitioning);resolutionIfReady(active);
+        queue.setEnabled(!playlist.isEmpty()&&!transitioning);
+        repeat.setText(repeatMode==PlaylistOrder.ALL?"Repeat: all":repeatMode==PlaylistOrder.ONE?"Repeat: 1":"Repeat: off");
+        trackCount.setText(ready?("Track "+(currentIndex+1)+" of "+playlist.size()):"No songs in playlist");
+    }
+    private void resolutionIfReady(boolean active){if(resolution!=null)resolution.setEnabled(!active&&!transitioning);}
+    private void selectTrack(int index){
+        currentIndex=index;song=playlist.get(index);trackName.setText(titles.get(index));loadDuration(song);refreshTransport();
+    }
+    private void navigate(int direction){
+        int target=PlaylistOrder.manual(currentIndex,playlist.size(),direction,repeatMode);
+        if(target>=0)switchTrack(target);
+    }
+    private void switchTrack(int target){
+        if(transitioning||target<0||target>=playlist.size())return;
+        if(engine==null){selectTrack(target);return;}
+        // A manual skip while paused selects the new song without starting capture.
+        pendingIndex=target;transitioning=true;
+        boolean wasPaused=engine.paused;
+        resumeAfterSwitch=!wasPaused;
+        engine.stop();status.setText("Changing track…");refreshTransport();
+    }
+    private boolean resumeAfterSwitch;
+    private void showPlaylist(){
+        if(playlist.isEmpty())return;
+        String[] labels=new String[titles.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=(i==currentIndex?"▶ ":"")+(i+1)+". "+titles.get(i);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Playlist ("+labels.length+")")
+            .setItems(labels,(d,w)->switchTrack(w)).setNegativeButton("Close",null);
+        if(engine==null)dialog.setNeutralButton("Clear",(d,w)->{
+            playlist.clear();titles.clear();currentIndex=-1;song=null;selectedDuration=-1;
+            trackName.setText("No song selected");showProgress(0,-1);spectrumView.setSpectrum(null);refreshTransport();
+        });
+        dialog.show();
+    }
+    private void addSong(Uri uri){
+        if(uri==null||playlist.contains(uri))return;
+        try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
+        playlist.add(uri);titles.add(displayName(uri));
     }
     private String clock(long ms){
         if(ms<0)return "--:--";
@@ -185,10 +260,12 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==PICK&&result==RESULT_OK&&data!=null&&data.getData()!=null){
-            stop("Ready");song=data.getData();
-            try{getContentResolver().takePersistableUriPermission(song,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
-            trackName.setText(displayName(song));play.setEnabled(engine==null);loadDuration(song);
+        if(request==PICK&&result==RESULT_OK&&data!=null){
+            ClipData clips=data.getClipData();
+            if(clips!=null)for(int i=0;i<clips.getItemCount();i++)addSong(clips.getItemAt(i).getUri());
+            else addSong(data.getData());
+            if(currentIndex<0&&!playlist.isEmpty())selectTrack(0);
+            refreshTransport();
         }
     }
     private void startWithPermission(){
@@ -225,7 +302,8 @@ public final class MainActivity extends Activity {
             }).setNegativeButton("Cancel",null).show();
     }
     private void startOn(AudioDeviceInfo headphone){
-        if(engine!=null||song==null||isFinishing())return;
+        if(engine!=null||song==null||isFinishing()||!visible)return;
+        sessionHeadphone=headphone;
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setOnAudioFocusChangeListener(change->{if(change<0)stop("Audio interrupted");}).build();
@@ -236,19 +314,32 @@ public final class MainActivity extends Activity {
             status.setText(message);
             if(finished){
                 long duration=engine.durationMs>0?engine.durationMs:selectedDuration;
-                boolean complete="Song finished".equals(message);
+                boolean complete="Song finished".equals(message)&&!engine.stopped;
+                int target=pendingIndex;
+                boolean restart=resumeAfterSwitch;
+                if(target<0&&complete){target=PlaylistOrder.afterEnd(currentIndex,playlist.size(),repeatMode);restart=target>=0;}
                 showProgress(complete?(duration>0?duration:engine.positionMs):0,duration);
                 ui.removeCallbacks(monitorTick);spectrumView.setSpectrum(null);
-                engine=null;releaseFocus();play.setText("Start performance");play.setEnabled(song!=null);pick.setEnabled(true);resolution.setEnabled(true);
+                engine=null;releaseFocus();pendingIndex=-1;transitioning=false;resumeAfterSwitch=false;
+                if(target>=0&&visible){
+                    selectTrack(target);
+                    if(restart&&sessionHeadphone!=null){
+                        AudioDeviceInfo connected=null;
+                        for(AudioDeviceInfo d:AudioEngine.candidates(audioManager))if(d.getId()==sessionHeadphone.getId()&&d.getType()==sessionHeadphone.getType()){connected=d;break;}
+                        if(connected!=null)startOn(connected);else status.setText("Reconnect headphones and press Play");
+                    }else status.setText("Ready");
+                }
+                refreshTransport();
             }
         }));
         token[0]=engine;engine.depth=depth;engine.volume=volume;engine.sensitivityDb=sensitivityDb;engine.transparent=transparent;
-        play.setText("Stop performance");pick.setEnabled(false);resolution.setEnabled(false);
+        refreshTransport();
         status.setText("Connecting microphone…");showProgress(0,selectedDuration);spectrumView.setSpectrum(null);engine.start();ui.removeCallbacks(monitorTick);ui.post(monitorTick);
     }
     private void releaseFocus(){if(focus!=null){audioManager.abandonAudioFocusRequest(focus);focus=null;}}
     private void stop(String message){
-        if(engine!=null){engine.stop();play.setEnabled(false);status.setText(message+"…");}
+        pendingIndex=-1;resumeAfterSwitch=false;
+        if(engine!=null){transitioning=true;engine.stop();status.setText(message+"…");refreshTransport();}
         releaseFocus();
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration config){
@@ -256,7 +347,13 @@ public final class MainActivity extends Activity {
         // Keep the existing activity, decoder, microphone and audio thread alive.
         getWindow().getDecorView().requestApplyInsets();
     }
-    @Override protected void onPause(){super.onPause();stop("Paused");}
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(song!=null)out.putString("song",song.toString());}
+    @Override protected void onResume(){super.onResume();visible=true;}
+    @Override protected void onPause(){visible=false;super.onPause();stop("Paused");}
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        java.util.ArrayList<String> saved=new java.util.ArrayList<>();for(Uri u:playlist)saved.add(u.toString());
+        out.putStringArrayList("playlist",saved);out.putInt("index",currentIndex);out.putInt("repeat",repeatMode);
+        if(song!=null)out.putString("song",song.toString());
+    }
     @Override protected void onDestroy(){ui.removeCallbacks(monitorTick);stop("Stopped");unregisterReceiver(unplug);audioManager.unregisterAudioDeviceCallback(deviceCallback);super.onDestroy();}
 }

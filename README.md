@@ -2,7 +2,9 @@
 
 **Let the world play your music.** A native Android prototype of attenuation-only environmental spectral synthesis.
 
-## Android prototype (0.1.5)
+## Android prototype (0.1.6)
+
+- Multi-file session playlist, track selection, previous/next, pause/resume and stop. Repeat off advances to the end, repeat all wraps, repeat one loops the current song. Manual skips override repeat one. Pause stops microphone capture and freezes the decoder; resume revalidates the headphone route. A short queued audio tail can be dropped when pausing. Playlist state survives activity recreation, not a fresh app launch.
 
 - Launcher artwork: original neon Earth/headphone icon, packaged as a 192×192 WebP with Android adaptive icon layers and a simplified monochrome themed icon. Android scales the fallback artwork for launcher densities.
 

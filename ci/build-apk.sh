@@ -14,6 +14,8 @@ test -f "$ANDROID_JAR"
 echo "::group::DSP regression tests"
 javac --release 8 -d "$WORK/tests" app/src/main/java/com/nexdrum/musicalworld/SpectralGate.java ci/SpectralGateChecks.java
 java -cp "$WORK/tests" com.nexdrum.musicalworld.SpectralGateChecks
+javac --release 8 -d "$WORK/tests" app/src/main/java/com/nexdrum/musicalworld/PlaylistOrder.java ci/PlaylistChecks.java
+java -cp "$WORK/tests" com.nexdrum.musicalworld.PlaylistChecks
 echo "::endgroup::"
 echo "::group::Compile Android sources"
 mapfile -t SOURCES < <(find app/src/main/java -name '*.java' -type f | sort)
@@ -25,7 +27,7 @@ echo "::group::Package and sign APK"
 # The Gradle namespace normally supplies the manifest package; supply it here instead.
 sed 's/<manifest /<manifest package="com.nexdrum.musicalworld" /' app/src/main/AndroidManifest.xml > "$WORK/AndroidManifest.xml"
 "$TOOLS/aapt2" compile --dir app/src/main/res -o "$WORK/resources.zip"
-"$TOOLS/aapt2" link -I "$ANDROID_JAR" --auto-add-overlay -R "$WORK/resources.zip" --manifest "$WORK/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code 6 --version-name 0.1.5 -o "$WORK/unsigned.apk"
+"$TOOLS/aapt2" link -I "$ANDROID_JAR" --auto-add-overlay -R "$WORK/resources.zip" --manifest "$WORK/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code 7 --version-name 0.1.6 -o "$WORK/unsigned.apk"
 zip -j "$WORK/unsigned.apk" "$WORK/dex/"*.dex
 "$TOOLS/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 KEY="${DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"

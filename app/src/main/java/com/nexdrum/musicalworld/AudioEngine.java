@@ -15,7 +15,8 @@ final class AudioEngine implements Runnable {
     private final Listener listener;
     private final int size;
     private final Thread thread;
-    volatile boolean stopped, transparent;
+    volatile boolean stopped, transparent, paused;
+    private long writtenFrames;
     volatile double depth=1,volume=.35,sensitivityDb=12;
     private static final int RATE=48000;
     volatile long positionMs,durationMs=-1;
@@ -26,6 +27,7 @@ final class AudioEngine implements Runnable {
     }
     void start(){thread.start();}
     void stop(){stopped=true;thread.interrupt();}
+    void setPaused(boolean value){paused=value;}
     static boolean isHeadphone(AudioDeviceInfo d){
         if(d==null)return false;
         switch(d.getType()){
@@ -100,6 +102,7 @@ final class AudioEngine implements Runnable {
             if(allowedRoute(track.getRoutedDevice()))return;
             int n=track.write(silence,0,silence.length,AudioTrack.WRITE_NON_BLOCKING);
             if(n<0)throw new IOException("Audio output failed: "+n);
+            writtenFrames+=n/2;
             try{Thread.sleep(10);}catch(InterruptedException ex){stopped=true;return;}
         }
         if(!stopped)throw new IOException("Could not route to "+describe(headphone)+". Actual output: "+describe(track.getRoutedDevice())+". Select headphones in Android media output and retry.");
@@ -111,7 +114,14 @@ final class AudioEngine implements Runnable {
             int n=track.write(data,p,data.length-p,AudioTrack.WRITE_NON_BLOCKING);
             if(n<0)throw new IOException("Audio output failed: "+n);
             if(n==0){try{Thread.sleep(2);}catch(InterruptedException e){stopped=true;}}
-            else p+=n;
+            else {p+=n;writtenFrames+=n/2;}
+        }
+    }
+    private void drain(AudioTrack track) throws IOException {
+        long deadline=System.nanoTime()+2_000_000_000L;
+        while(!stopped&&!paused&&Integer.toUnsignedLong(track.getPlaybackHeadPosition())<writtenFrames&&System.nanoTime()<deadline){
+            verifyRoute(track);
+            try{Thread.sleep(5);}catch(InterruptedException ex){stopped=true;}
         }
     }
     @Override public void run(){
@@ -165,6 +175,28 @@ final class AudioEngine implements Runnable {
             int tail=0;
             long songFrames=0;
             while(!stopped){
+                if(paused){
+                    // Freeze the decoder and its position; release mic capture while paused.
+                    track.setVolume(0f);track.pause();track.flush();writtenFrames=0;
+                    record.stop();spectrum=null;
+                    listener.update("Paused",false);
+                    while(paused&&!stopped){
+                        try{Thread.sleep(20);}catch(InterruptedException ex){stopped=true;}
+                    }
+                    if(stopped)break;
+                    // Discard old environmental overlap; the song decoder stays in place.
+                    gate=new SpectralGate(size);gate.enableSpectrum(RATE);
+                    java.util.Arrays.fill(out,(short)0);
+                    track.play();awaitRoute(track,out);
+                    if(stopped)break;
+                    record.startRecording();
+                    if(record.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Microphone could not resume");
+                    awaitRoute(track,out);
+                    if(stopped)break;
+                    routeVerified=true;verifyRoute(track);track.setVolume(1f);
+                    listener.update("Live • "+describe(track.getRoutedDevice()),false);
+                    if(paused)continue;
+                }
                 verifyRoute(track);
                 int read=0;
                 while(read<hop&&!stopped){
@@ -187,7 +219,7 @@ final class AudioEngine implements Runnable {
                 songFrames+=frames;
                 positionMs=songFrames*1000/RATE;
                 spectrum=gate.latestSpectrum();
-                if(frames==0){tail+=hop;if(tail>=size){ending="Song finished";break;}}
+                if(frames==0){tail+=hop;if(tail>=size){drain(track);if(!stopped)ending="Song finished";break;}}
             }
         }catch(Exception e){if(!stopped)ending=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
         finally{
