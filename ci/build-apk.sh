@@ -24,7 +24,8 @@ echo "::endgroup::"
 echo "::group::Package and sign APK"
 # The Gradle namespace normally supplies the manifest package; supply it here instead.
 sed 's/<manifest /<manifest package="com.nexdrum.musicalworld" /' app/src/main/AndroidManifest.xml > "$WORK/AndroidManifest.xml"
-"$TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest "$WORK/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code 5 --version-name 0.1.4 -o "$WORK/unsigned.apk"
+"$TOOLS/aapt2" compile --dir app/src/main/res -o "$WORK/resources.zip"
+"$TOOLS/aapt2" link -I "$ANDROID_JAR" -R "$WORK/resources.zip" --manifest "$WORK/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code 6 --version-name 0.1.5 -o "$WORK/unsigned.apk"
 zip -j "$WORK/unsigned.apk" "$WORK/dex/"*.dex
 "$TOOLS/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 KEY="${DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"

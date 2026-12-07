@@ -118,7 +118,7 @@ public final class MainActivity extends Activity {
         LinearLayout info=card(root);
         info.addView(text("Headphone safety",18,Color.WHITE));
         info.addView(text("Start at low volume. Spectral gating can hide alarms, traffic and other warnings. Transparency is not a safety system. Do not use while driving or operating machinery. Remove headphones when you need full awareness.",14,MUTED));
-        root.addView(text("Local audio only • No internet permission • v0.1.4 prototype",12,MUTED));
+        root.addView(text("Local audio only • No internet permission • v0.1.5 prototype",12,MUTED));
         if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         audioManager.registerAudioDeviceCallback(deviceCallback,null);

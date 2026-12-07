@@ -2,7 +2,9 @@
 
 **Let the world play your music.** A native Android prototype of attenuation-only environmental spectral synthesis.
 
-## Android prototype (0.1.4)
+## Android prototype (0.1.5)
+
+- Launcher artwork: original neon Earth/headphone icon, packaged as a 192×192 WebP with Android adaptive icon layers and a simplified monochrome themed icon. Android scales the fallback artwork for launcher densities.
 
 - Open a local MP3 using Android's file picker. MediaExtractor/MediaCodec decode it incrementally; no preprocessing or song playback output.
 - Capture live microphone PCM at 48 kHz. Request unprocessed capture, falling back to voice-recognition mode when unavailable.
