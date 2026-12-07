@@ -58,15 +58,17 @@ public final class SpectralGate {
             mask[k]=Math.max(mask[k],a);
         }
     }
-    private void frame(double depth){
+    private void frame(double depth,double inputGain){
         Arrays.fill(mask,0);
         accumulate(left);accumulate(right);
         transform(mic);
         for(int k=0;k<=n/2;k++){
             double environmental=Math.hypot(re[k],im[k]);
-            // Never amplify; below the song ceiling the environmental bin passes unchanged.
-            double ceilingGain=environmental>mask[k]?mask[k]/environmental:1.0;
-            // Partial depth deliberately blends toward dry sound, relaxing the ceiling.
+            // Adjustable capture sensitivity is applied only inside the ceiling.
+            // At full depth: magnitude = min(inputGain * environmental, song).
+            // No time-domain preamp clipping; phase is unchanged.
+            double ceilingGain=environmental>0?Math.min(inputGain,mask[k]/environmental):0;
+            // Partial depth blends with the original, unboosted microphone.
             double g=1-depth+depth*ceilingGain;
             re[k]*=g;im[k]*=g;
             if(k>0&&k<n/2){re[n-k]*=g;im[n-k]*=g;}
@@ -77,6 +79,12 @@ public final class SpectralGate {
     /** Equal-length buffers; transparency crossfades to delay-matched dry mic. */
     public void process(float[] songL,float[] songR,float[] input,float[] output,int length,
                         double depth,double volume,boolean transparent){
+        process(songL,songR,input,output,length,depth,volume,transparent,0);
+    }
+    /** Sensitivity in dB, applied only to the gated component, not dry or transparency. */
+    public void process(float[] songL,float[] songR,float[] input,float[] output,int length,
+                        double depth,double volume,boolean transparent,double sensitivityDb){
+        double inputGain=Math.pow(10,Math.max(0,Math.min(36,sensitivityDb))/20);
         depth=Math.max(0,Math.min(1,depth));volume=Math.max(0,Math.min(1,volume));
         for(int i=0;i<length;i++){
             gain+=(volume-gain)*0.005;
@@ -86,7 +94,7 @@ public final class SpectralGate {
             ola[pos]=0;
             left[pos]=songL[i];right[pos]=songR[i];mic[pos]=input[i];
             pos=(pos+1)%n;
-            if(++count==hop){count=0;frame(depth);}
+            if(++count==hop){count=0;frame(depth,inputGain);}
         }
     }
 }

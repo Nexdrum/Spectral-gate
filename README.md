@@ -2,12 +2,14 @@
 
 **Let the world play your music.** A native Android prototype of attenuation-only environmental spectral synthesis.
 
-## Android prototype (0.1.2)
+## Android prototype (0.1.3)
 
 - Open a local MP3 using Android's file picker. MediaExtractor/MediaCodec decode it incrementally; no preprocessing or song playback output.
 - Capture live microphone PCM at 48 kHz. Request unprocessed capture, falling back to voice-recognition mode when unavailable.
-- Analyze stereo song channels independently, taking the maximum magnitude per bin. Cap each environmental FFT bin at the corresponding actual song magnitude, retaining environmental phase. At 100% gate depth, output magnitude = min(environment magnitude, max(song left magnitude, song right magnitude)). No full-open reference or normalization.
+- Analyze stereo song channels independently, taking the maximum magnitude per bin. Cap each environmental FFT bin at the corresponding actual song magnitude, retaining environmental phase. At 100% gate depth, output magnitude = min(input sensitivity gain × environment magnitude, max(song left magnitude, song right magnitude)). No full-open reference or normalization.
 - Periodic Hann window, 87.5% overlap, normalized overlap-add. FFT sizes 2048–16384. Default 8192; gate depth 100%; output 35%. Lower depth deliberately relaxes the ceiling by blending toward dry audio. Transparency bypasses it. The ceiling applies to analysis frames, not a guarantee of post-overlap FFT peaks or acoustic loudness.
+- Microphone sensitivity is digital, 0 to +36 dB, default +12 dB. It acts only on the gated signal before the ceiling, not the raw transparency path. No per-frequency amplification beyond the MP3 ceiling at full depth. Input noise can also increase; use low listening volume.
+- Orientation changes are handled in place without recreating the activity or restarting playback. Background playback is still not supported.
 - Transparency crossfades to the delay-matched microphone signal while the song continues to advance. It is not a situational-awareness guarantee.
 - Headphones required; route monitored. No network permission or upload.
 - First version uses mono microphone input duplicated to stereo output and Android platform Java/audio APIs. Background playback, seeking, recording/export, stereo capture, spectrum display, and Oboe/NDK optimization are future milestones. Stopping restarts the song.
@@ -22,8 +24,8 @@ GitHub Actions builds a debug APK using JDK and Android SDK tools via bash ci/bu
 
 ## Safety and privacy
 
-Do not use while driving, operating machinery or relying on audible warnings. A route change may occur faster than software can react; keep output low, use headphones, and remove them for full awareness. Device audio processing can vary. The gate never deliberately boosts a frequency bin, but time-domain peaks can change. This is a prototype, not a hearing-protection device.
+Do not use while driving, operating machinery or relying on audible warnings. A route change may occur faster than software can react; keep output low, use headphones, and remove them for full awareness. Device audio processing can vary. The sensitivity control can boost captured environmental bins, but the full-depth gate always caps them at the song's bin magnitudes. Time-domain peaks can change. This is a prototype, not a hearing-protection device.
 
 ## DSP tests
 
-Dependency-free CI tests cover silence, rejection, matching-bin pass, dry reconstruction, transparency, louder/quieter environments, very quiet song peaks, independent bin ceilings, stereo reference, partial depth and environmental phase. Android hardware behavior still requires device testing.
+Dependency-free CI tests cover silence, rejection, matching-bin pass, dry reconstruction, transparency, louder/quieter environments, very quiet song peaks, independent bin ceilings, stereo reference, partial depth, environmental phase, sensitivity gain, ceiling preservation, silence, and unboosted transparency. Android hardware behavior still requires device testing.

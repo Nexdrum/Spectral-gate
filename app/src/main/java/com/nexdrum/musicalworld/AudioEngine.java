@@ -16,7 +16,7 @@ final class AudioEngine implements Runnable {
     private final int size;
     private final Thread thread;
     volatile boolean stopped, transparent;
-    volatile double depth=1,volume=.35;
+    volatile double depth=1,volume=.35,sensitivityDb=12;
     private static final int RATE=48000;
     AudioEngine(Context c,Uri song,AudioDeviceInfo headphone,int size,Listener listener){
         context=c.getApplicationContext();this.song=song;this.headphone=headphone;
@@ -171,7 +171,7 @@ final class AudioEngine implements Runnable {
                 if(stopped)break;
                 for(int i=0;i<hop;i++)mic[i]=pcm[i]/32768f;
                 int frames=decoder.fill(l,r);
-                gate.process(l,r,mic,y,hop,depth,volume,transparent);
+                gate.process(l,r,mic,y,hop,depth,volume,transparent,sensitivityDb);
                 for(int i=0;i<hop;i++){
                     short v=(short)Math.round(y[i]*32767);
                     out[2*i]=v;out[2*i+1]=v;

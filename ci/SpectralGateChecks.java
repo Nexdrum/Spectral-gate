@@ -7,6 +7,9 @@ public final class SpectralGateChecks {
     private static float[] run(float[] song,float[] mic,double depth,boolean bypass){
         float[] out=new float[LEN];new SpectralGate(N).process(song,song,mic,out,LEN,depth,1,bypass);return out;
     }
+    private static float[] sensitive(float[] song,float[] mic,double depth,boolean bypass,double db){
+        float[] out=new float[LEN];new SpectralGate(N).process(song,song,mic,out,LEN,depth,1,bypass,db);return out;
+    }
     private static double rms(float[] a){double s=0;for(int i=N*4;i<LEN;i++)s+=a[i]*a[i];return Math.sqrt(s/(LEN-N*4));}
     private static float[] scale(float[] a,double gain){float[] b=a.clone();for(int i=0;i<b.length;i++)b[i]*=gain;return b;}
     private static float[] mix(float[] a,float[] b){float[] out=a.clone();for(int i=0;i<out.length;i++)out[i]+=b[i];return out;}
@@ -43,5 +46,14 @@ public final class SpectralGateChecks {
         float[] opposite=scale(loud,-1),phaseOut=run(quiet,opposite,1,false);
         double err=0;for(int i=N*4;i<LEN;i++)err=Math.max(err,Math.abs(phaseOut[i]+quiet[i-N]));
         check("environmental phase retained",err<1e-5);
+        float[] faint=scale(tone,.04);
+        double db=20*Math.log10(4);
+        check("sensitivity raises faint environmental input",Math.abs(amplitude(sensitive(tone,faint,1,false,db),20)-.04)<1e-5);
+        check("high sensitivity cannot exceed song ceiling",Math.abs(amplitude(sensitive(quiet,faint,1,false,36),20)-.05)<1e-5);
+        check("sensitivity cannot create energy from silence",rms(sensitive(tone,zero,1,false,36))==0);
+        check("silent song remains silent at maximum sensitivity",rms(sensitive(zero,loud,1,false,36))==0);
+        check("transparency ignores sensitivity",Math.abs(amplitude(sensitive(zero,faint,1,true,36),20)-.01)<1e-5);
+        check("zero gate depth ignores sensitivity",Math.abs(amplitude(sensitive(zero,faint,0,false,36),20)-.01)<1e-5);
+        check("partial depth blends unboosted microphone",Math.abs(amplitude(sensitive(quiet,faint,.5,false,36),20)-.03)<1e-5);
     }
 }

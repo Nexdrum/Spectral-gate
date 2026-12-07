@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     private AudioFocusRequest focus;
     private boolean transparent;
     private int fft=8192;
-    private double depth=1,volume=.35;
+    private double depth=1,volume=.35,sensitivityDb=12;
     private final BroadcastReceiver unplug=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent intent){stop("Headphone route changed");}
     };
@@ -80,14 +80,16 @@ public final class MainActivity extends Activity {
             public void onItemSelected(AdapterView<?> parent,View view,int position,long id){fft=2048<<position;}
             public void onNothingSelected(AdapterView<?> parent){}
         });
-        controls.addView(text("Spectral ceiling: actual song peaks. No artificial boost.",14,MUTED));
+        controls.addView(text("Spectral ceiling: actual song peaks.",14,MUTED));
+        slider(controls,"Microphone sensitivity",36,12,p->{sensitivityDb=p;if(engine!=null)engine.sensitivityDb=p;return "+"+p+" dB";});
+        controls.addView(text("Digital input sensitivity before the song ceiling. Transparency stays at normal microphone sensitivity.",12,MUTED));
         slider(controls,"Gate depth (100% = strict ceiling)",100,100,p->{depth=p/100.0;if(engine!=null)engine.depth=depth;return p+"%";});
         controls.addView(text("Below 100% blends in dry environment and relaxes the ceiling.",12,MUTED));
         slider(controls,"Output level",100,35,p->{volume=p/100.0;if(engine!=null)engine.volume=volume;return p+"%";});
         LinearLayout info=card(root);
         info.addView(text("Headphone safety",18,Color.WHITE));
         info.addView(text("Start at low volume. Spectral gating can hide alarms, traffic and other warnings. Transparency is not a safety system. Do not use while driving or operating machinery. Remove headphones when you need full awareness.",14,MUTED));
-        root.addView(text("Local audio only • No internet permission • v0.1.2 prototype",12,MUTED));
+        root.addView(text("Local audio only • No internet permission • v0.1.3 prototype",12,MUTED));
         if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         audioManager.registerAudioDeviceCallback(deviceCallback,null);
@@ -175,7 +177,7 @@ public final class MainActivity extends Activity {
             status.setText(message);
             if(finished){engine=null;releaseFocus();play.setText("Start performance");play.setEnabled(song!=null);pick.setEnabled(true);resolution.setEnabled(true);}
         }));
-        token[0]=engine;engine.depth=depth;engine.volume=volume;engine.transparent=transparent;
+        token[0]=engine;engine.depth=depth;engine.volume=volume;engine.sensitivityDb=sensitivityDb;engine.transparent=transparent;
         play.setText("Stop performance");pick.setEnabled(false);resolution.setEnabled(false);
         status.setText("Connecting microphone…");engine.start();
     }
@@ -183,6 +185,11 @@ public final class MainActivity extends Activity {
     private void stop(String message){
         if(engine!=null){engine.stop();play.setEnabled(false);status.setText(message+"…");}
         releaseFocus();
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        // Keep the existing activity, decoder, microphone and audio thread alive.
+        getWindow().getDecorView().requestApplyInsets();
     }
     @Override protected void onPause(){super.onPause();stop("Paused");}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(song!=null)out.putString("song",song.toString());}

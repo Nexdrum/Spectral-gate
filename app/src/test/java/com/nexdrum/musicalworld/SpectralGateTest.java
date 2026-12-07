@@ -18,5 +18,10 @@ public class SpectralGateTest {
     @Test public void capsLoudEnvironment(){float[] quiet=scale(tone(20),.2),loud=scale(tone(20),3);assertEquals(rms(quiet),rms(run(quiet,loud,1,false)),1e-5);}
     @Test public void doesNotBoostQuietEnvironment(){float[] quiet=scale(tone(20),.2),loud=scale(tone(20),3);assertEquals(rms(quiet),rms(run(loud,quiet,1,false)),1e-5);}
     @Test public void capsBelowOldReference(){float[] quiet=scale(tone(20),.004);assertEquals(rms(quiet),rms(run(quiet,tone(20),1,false)),1e-5);}
+    @Test public void sensitiveInputStillCapped(){
+        float[] quiet=scale(tone(20),.2),faint=scale(tone(20),.04),out=new float[LEN];
+        new SpectralGate(N).process(quiet,quiet,faint,out,LEN,1,1,false,36);
+        assertEquals(rms(quiet),rms(out),1e-5);
+    }
     @Test public void transparency(){assertEquals(rms(tone(20)),rms(run(new float[LEN],tone(20),1,true)),.002);}
 }
